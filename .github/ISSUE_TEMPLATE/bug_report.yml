@@ -1,0 +1,34 @@
+name: Bug report
+description: Report a reproducible problem in this project.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue is public in public repositories. Remove credentials, personal details, and private messages. For a potential vulnerability, [report it privately](https://github.com/ircfiber/.github/blob/main/SECURITY.md).
+  - type: input
+    id: environment
+    attributes:
+      label: Version and environment
+      description: Include the app version or commit and your OS, browser, or build tool versions as applicable.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Start with the initial state. Use test accounts or example channel names.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual result
+      description: Include the exact error if it is safe to share. Note whether the problem happens every time.
+    validations:
+      required: true

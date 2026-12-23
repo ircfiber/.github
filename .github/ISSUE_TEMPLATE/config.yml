@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Account and connection support
+    url: https://ircfiber.com/support
+    about: Get help with your IRC Fiber account, client, or network.
+  - name: Report a security vulnerability privately
+    url: https://github.com/ircfiber/.github/blob/main/SECURITY.md
+    about: Use a confidential channel for suspected security problems or data exposure.
