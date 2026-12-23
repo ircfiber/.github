@@ -12,7 +12,7 @@ IRC Fiber stays in your channels after you close your laptop. It saves the messa
 
 One free account works in every app.
 
-| Platform | Download | Requirements |
+| Platform | Download | Requires |
 | :-- | :-- | :-- |
 | **Web** | [Open in your browser](https://ircfiber.com/login) | A modern browser on Windows, Mac, or Linux |
 | **iPhone** | [Download on the App Store](https://apps.apple.com/us/app/irc-fiber/id6821302366) | iOS 16 or later |
