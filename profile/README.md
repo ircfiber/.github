@@ -1,13 +1,35 @@
-[![IRC Fiber — Your IRC, everywhere.](https://raw.githubusercontent.com/ircfiber/.github/main/assets/irc-fiber.jpg)](https://ircfiber.com/)
+<div align="center">
 
-Close your laptop without leaving your IRC channels. IRC Fiber keeps your connections open and saves the messages you miss. Pick up the conversation on the web, in a native app, or with your existing IRC client.
+[![IRC Fiber: your IRC, everywhere.](https://raw.githubusercontent.com/ircfiber/.github/main/assets/irc-fiber.jpg)](https://ircfiber.com/)
 
-[**Open IRC Fiber**](https://ircfiber.com/login) · [Download the apps](https://ircfiber.com/downloads) · [Release notes](https://ircfiber.com/changelog) · [Get support](https://ircfiber.com/support)
+[**Create a free account**](https://ircfiber.com/register) · [Website](https://ircfiber.com/) · [Downloads](https://ircfiber.com/downloads) · [What's new](https://ircfiber.com/changelog) · [Support](https://ircfiber.com/support)
 
-### Explore the code
+</div>
 
-- **[Android](https://github.com/ircfiber/android)** — build the Kotlin client and run its interface tests.
-- **[Connection engine](https://github.com/ircfiber/engine)** — follow an IRC session from network registration through reconnect and history replay.
-- **[Shared library](https://github.com/ircfiber/common)** — see how messages, network state, and storage are represented in D.
+IRC Fiber stays in your channels after you close your laptop. It saves the messages you miss and keeps your networks and history in sync, so you can pick up the conversation on any device.
 
-[Contributing](https://github.com/ircfiber/.github/blob/main/CONTRIBUTING.md) · [Report a security issue privately](https://github.com/ircfiber/.github/blob/main/SECURITY.md)
+## Get IRC Fiber
+
+One free account works in every app.
+
+| Platform | Download | Requirements |
+| :-- | :-- | :-- |
+| **Web** | [Open in your browser](https://ircfiber.com/login) | A modern browser on Windows, Mac, or Linux |
+| **iPhone** | [Download on the App Store](https://apps.apple.com/us/app/irc-fiber/id6821302366) | iOS 16 or later |
+| **Android** | [Download the APK](https://github.com/ircfiber/pages/releases/latest/download/ircfiber-android.apk) ([how to install](https://ircfiber.com/android)) | Android 8.0 or later |
+| **Mac** | [Download for Mac](https://ircfiber.com/downloads/mac/latest) | macOS 15 or later, Apple silicon or Intel |
+| **Windows** | [Coming to the Microsoft Store](https://ircfiber.com/downloads/windows) | Windows 10 or 11 |
+
+**Already have a favorite IRC client?** Keep using it. WeeChat, irssi, mIRC, HexChat, Halloy, Goguma, and others can connect to your account. Generate a password under **Settings → Bouncer**, then connect to `bnc.ircfiber.com` on port `7000` with TLS.
+
+## Explore the code
+
+- **[android](https://github.com/ircfiber/android)**: the native Android app, written in Kotlin.
+- **[engine](https://github.com/ircfiber/engine)**: holds IRC connections open, reconnects after a drop, and recovers missed messages.
+- **[common](https://github.com/ircfiber/common)**: the D library for messages, network state, and storage that our services share.
+
+## Community
+
+- **Get help:** visit [support](https://ircfiber.com/support) or join `#support` on `irc.ircfiber.com` (port `6697`, TLS).
+- **Contribute:** read the [contribution guide](https://github.com/ircfiber/.github/blob/main/CONTRIBUTING.md) and [code of conduct](https://github.com/ircfiber/.github/blob/main/CODE_OF_CONDUCT.md).
+- **Report a vulnerability:** follow the [security policy](https://github.com/ircfiber/.github/blob/main/SECURITY.md) to reach us privately.
