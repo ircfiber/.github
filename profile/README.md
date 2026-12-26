@@ -18,7 +18,7 @@ One free account works in every app.
 | **iPhone** | [Download on the App Store](https://apps.apple.com/us/app/irc-fiber/id6821302366) | iOS 16 or later |
 | **Android** | [Download the APK](https://github.com/ircfiber/pages/releases/latest/download/ircfiber-android.apk) ([how to install](https://ircfiber.com/android)) | Android 8.0 or later |
 | **Mac** | [Download for Mac](https://ircfiber.com/downloads/mac/latest) | macOS 15 or later, Apple silicon or Intel |
-| **Windows** | [Coming to the Microsoft Store](https://ircfiber.com/downloads/windows) | Windows 10 or 11 |
+| **Windows** | [Download from the Microsoft Store](https://apps.microsoft.com/detail/9NS9CSS1GCSN) | Windows 10 (22H2) or Windows 11, x64 |
 
 **Already have a favorite IRC client?** Keep using it. WeeChat, irssi, mIRC, HexChat, Halloy, Goguma, and others can connect to your account. Generate a password under **Settings → Bouncer**, then connect to `bnc.ircfiber.com` on port `7000` with TLS.
 
