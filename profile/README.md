@@ -2,7 +2,7 @@
 
 [![IRC Fiber: your IRC, everywhere.](https://raw.githubusercontent.com/ircfiber/.github/main/assets/irc-fiber.jpg)](https://ircfiber.com/)
 
-[**Create a free account**](https://ircfiber.com/register) · [Website](https://ircfiber.com/) · [Downloads](https://ircfiber.com/downloads) · [What's new](https://ircfiber.com/changelog) · [Support](https://ircfiber.com/support)
+[**Create a free account**](https://ircfiber.com/register) · [Website](https://ircfiber.com/) · [Downloads](https://ircfiber.com/downloads) · [Screenshots](#screenshots) · [What's new](https://ircfiber.com/changelog) · [Support](https://ircfiber.com/support)
 
 </div>
 
@@ -21,6 +21,20 @@ One free account works in every app.
 | **Windows** | [Download from the Microsoft Store](https://apps.microsoft.com/detail/9NS9CSS1GCSN) | Windows 10 (22H2) or Windows 11, x64 |
 
 **Already have a favorite IRC client?** Keep using it. WeeChat, irssi, mIRC, HexChat, Halloy, Goguma, and others can connect to your account. Generate a password under **Settings → Bouncer**, then connect to `bnc.ircfiber.com` on port `7000` with TLS.
+
+## Screenshots
+
+**Web** · [Try the live demo](https://ircfiber.com/#demo)
+
+![IRC Fiber in a browser, with the channel list, a conversation in #design, and members grouped by role](https://raw.githubusercontent.com/ircfiber/.github/main/assets/web-chat.png)
+
+**iPhone** · Channel chat, IRC art, and message search
+
+<p align="center">
+  <img width="32%" src="https://raw.githubusercontent.com/ircfiber/pages/5edc7e5f98827f9705e44ba79b722b664f898e04/assets/gen/shots/chat.webp" alt="Catching up on messages in #fiber-nook on iPhone">
+  <img width="32%" src="https://raw.githubusercontent.com/ircfiber/pages/5edc7e5f98827f9705e44ba79b722b664f898e04/assets/gen/shots/ansi.webp" alt="The IRC Fiber logo drawn with colored blocks in #ansi">
+  <img width="32%" src="https://raw.githubusercontent.com/ircfiber/pages/5edc7e5f98827f9705e44ba79b722b664f898e04/assets/gen/shots/search.webp" alt="Two messages matching the search for bouncer">
+</p>
 
 ## Explore the code
 
