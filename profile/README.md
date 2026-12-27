@@ -2,7 +2,7 @@
 
 [![IRC Fiber: your IRC, everywhere.](https://raw.githubusercontent.com/ircfiber/.github/main/assets/irc-fiber.jpg)](https://ircfiber.com/)
 
-[**Create a free account**](https://ircfiber.com/register) · [Website](https://ircfiber.com/) · [Downloads](https://ircfiber.com/downloads) · [Screenshots](#screenshots) · [What's new](https://ircfiber.com/changelog) · [Support](https://ircfiber.com/support)
+[**Create a free account**](https://ircfiber.com/register) · [Website](https://ircfiber.com/) · [Downloads](https://ircfiber.com/downloads) · [Screenshots](#user-content-screenshots) · [What's new](https://ircfiber.com/changelog) · [Support](https://ircfiber.com/support)
 
 </div>
 
