@@ -1,0 +1,95 @@
+name: Validate D contracts
+
+on:
+  workflow_call:
+    inputs:
+      package:
+        description: Consumer package directory
+        required: true
+        type: string
+      contract:
+        description: Service-free DUB test configuration
+        required: true
+        type: string
+      patch:
+        description: Consumer-specific vibe package suffix
+        required: true
+        type: string
+      common-candidate:
+        description: Test the calling library PR in the public engine instead of using a consumer gitlink
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      PACKAGE: ${{ inputs.package }}
+      CONTRACT: ${{ inputs.contract }}
+      PATCH: ${{ inputs.patch }}
+    steps:
+      - name: Check out consumer without following PR-controlled submodule URLs
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: ${{ inputs.common-candidate && 'ircfiber/engine' || github.repository }}
+          ref: ${{ inputs.common-candidate && 'main' || github.sha }}
+          persist-credentials: false
+      - name: Resolve common gitlink
+        id: common
+        if: ${{ !inputs.common-candidate }}
+        run: |
+          set -euo pipefail
+          entry=$(git ls-tree --format='%(objectmode) %(objecttype) %(objectname)' HEAD -- common)
+          [[ $entry =~ ^160000\ commit\ ([0-9a-f]{40})$ ]]
+          echo "sha=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: ${{ inputs.common-candidate && github.repository || 'ircfiber/common' }}
+          ref: ${{ inputs.common-candidate && github.sha || steps.common.outputs.sha }}
+          path: common
+          persist-credentials: false
+      - name: Verify local dependency and shared ABI pins
+        run: |
+          set -euo pipefail
+          [[ $PACKAGE =~ ^[a-z0-9_-]+$ && $CONTRACT =~ ^[a-z0-9-]+-test$ && $PATCH =~ ^[a-z0-9-]+$ ]]
+          jq -e --slurpfile lib common/dub.selections.json '
+            .versions as $consumer | $lib[0].versions as $shared |
+            $consumer["irc-fiber-common"] == {path:"../common"} and
+            all(["vibe-core", "vibe-d", "vibe-http", "vibe-serialization", "vibe-stream", "openssl"][];
+              ($shared[.] | type == "string") and $consumer[.] == $shared[.])
+          ' "$PACKAGE/dub.selections.json"
+          grep -Eq '^dependency "irc-fiber-common" .*path="\.\./common"' "$PACKAGE/dub.sdl"
+      - name: Install the checksum-pinned Linux compiler and DUB
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          archive=ldc2-1.41.0-linux-x86_64
+          curl --fail --silent --show-error --location --max-time 120 -o ldc.tar.xz \
+            "https://github.com/ldc-developers/ldc/releases/download/v1.41.0/$archive.tar.xz"
+          echo '4a439457f0fe59e69d02fd6b57549fc3c87ad0f55ad9fb9e42507b6f8e327c8f  ldc.tar.xz' | sha256sum --check
+          tar -xf ldc.tar.xz
+          echo "$RUNNER_TEMP/$archive/bin" >> "$GITHUB_PATH"
+      - name: Apply checked patches to the runner-local dependency cache
+        run: |
+          set -euo pipefail
+          for suffix in serialization mongodb "$PATCH"; do
+            package=vibe-$suffix
+            scripts=common/scripts
+            case "$suffix" in
+              mongodb) package=vibe-d ;;
+              serialization) ;;
+              *) scripts=scripts ;;
+            esac
+            version=$(jq -er --arg name "$package" '.versions[$name]' "$PACKAGE/dub.selections.json")
+            dub fetch "$package" --version="$version"
+            bash "$scripts/apply-vibe-$suffix-patches.sh" "$HOME/.dub"
+          done
+      - name: Run selected common contracts without database tests
+        if: inputs.common-candidate
+        run: dub run --root=common --compiler=ldc2 --config=integration-contract-test --build=unittest
+      - name: Build and run the consumer against this exact common checkout
+        run: dub run --root="$PACKAGE" --compiler=ldc2 --config="$CONTRACT"
