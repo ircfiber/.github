@@ -95,12 +95,15 @@ class AssistantTests(unittest.TestCase):
         self.assertFalse(self.prompts)
         self.assertIn('No review: no eligible text patches', self.output.getvalue())
 
-    def test_fork_gets_labels_but_no_inference_or_review(self):
-        self.pr['head']['repo']['id'] = 2
-        self.run_event()
-        self.assertEqual(self.prompts, [])
-        self.assertEqual(self.writes, [('issues/17/labels', {'labels': ['area: backend']})])
-        self.assertIn('No review', self.output.getvalue())
+    def test_read_only_pr_tokens_never_attempt_labels_or_reviews(self):
+        for repo, login in [(2, 'contributor'), (1, 'dependabot[bot]')]:
+            with self.subTest(login=login):
+                self.pr['head']['repo']['id'] = repo
+                self.pr['user']['login'] = login
+                self.run_event()
+                self.assertEqual(self.prompts, [])
+                self.assertEqual(self.writes, [])
+                self.assertIn('No review', self.output.getvalue())
 
     def test_private_requires_opt_in_then_only_comments_on_the_exact_head(self):
         self.event['repository']['private'] = True

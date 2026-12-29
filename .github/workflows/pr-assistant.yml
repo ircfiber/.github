@@ -1,7 +1,7 @@
 name: PR assistant
 
-# Call from pull_request_target (opened, synchronize, ready_for_review).
-# Only the trusted base workflow runs. Never check out the PR or inherit secrets.
+# Public callers use pull_request with no secrets or checkout. Private callers
+# can run from the trusted base. Never request writes from a fork or Dependabot.
 on:
   workflow_call:
     inputs:
@@ -15,7 +15,11 @@ permissions:
 
 jobs:
   assistant:
-    if: github.event_name == 'pull_request_target' && contains(fromJSON('["opened","synchronize","ready_for_review"]'), github.event.action)
+    if: >-
+      (github.event_name == 'pull_request' || (github.event_name == 'pull_request_target' && github.event.repository.private)) &&
+      github.event.pull_request.head.repo.id == github.event.repository.id &&
+      github.event.pull_request.user.login != 'dependabot[bot]' &&
+      contains(fromJSON('["opened","synchronize","ready_for_review"]'), github.event.action)
     runs-on: ubuntu-24.04
     timeout-minutes: 9
     concurrency:
@@ -180,18 +184,16 @@ jobs:
               if (fresh['state'] != 'open' or fresh['head']['sha'] != head or
                       fresh['base']['sha'] != pr['base']['sha']):
                   return report('No review: the comparison changed. Re-run for the latest head.')
-              labels = labels_for(event['repository']['name'].lower(), files)
+              if (fresh['head']['repo'] or {}).get('id') != event['repository']['id']:
+                  return report('No review: fork or deleted head. Request independent human review.')
               if fresh['user']['login'] == 'dependabot[bot]':
-                  labels.add('dependencies')
+                  return report('No review: dependency bot PR. Check release notes and request human review.')
+              labels = labels_for(event['repository']['name'].lower(), files)
               missing = labels - {label['name'] for label in fresh['labels']}
               if missing:
                   api(f'issues/{number}/labels', {'labels': sorted(missing)})
               if fresh['draft']:
                   return report('No review: draft. Mark ready to request a review.')
-              if (fresh['head']['repo'] or {}).get('id') != event['repository']['id']:
-                  return report('No review: fork or deleted head. Request independent human review.')
-              if fresh['user']['login'] == 'dependabot[bot]':
-                  return report('No review: dependency bot PR. Check release notes and request human review.')
               if event['repository']['private'] and os.environ['ALLOW_PRIVATE'].lower() != 'true':
                   return report('No review: private repository inference has not been enabled.', 'warning')
               diff, count = sample(files)
