@@ -8,7 +8,7 @@ Start with the README and any contribution instructions in the affected reposito
 - [Engine](https://github.com/ircfiber/engine) for IRC connections, capabilities, reconnects, and replay.
 - [Common](https://github.com/ircfiber/common) for the shared models, storage, and service protocol.
 
-Search existing issues first. If you're unsure where a problem belongs, describe it to [support](https://ircfiber.com/support) rather than opening duplicate issues.
+Search existing issues first. [Good first issues](https://github.com/issues?q=org%3Aircfiber%20is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22) are small, scoped ways to get started. Comment on one before beginning to avoid duplicate work. For general questions, use [Discussions](https://github.com/ircfiber/.github/discussions). Keep account and connection details in [private support](https://ircfiber.com/support).
 
 ## Report a bug or propose a change
 

@@ -1,5 +1,8 @@
 blank_issues_enabled: false
 contact_links:
+  - name: Ideas and community questions
+    url: https://github.com/ircfiber/.github/discussions
+    about: Discuss a proposal, ask a general question or vote in a poll. Use synthetic examples, not private logs.
   - name: Account and connection support
     url: https://ircfiber.com/support
     about: Get help with your IRC Fiber account, client, or network.
