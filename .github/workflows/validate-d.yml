@@ -25,7 +25,11 @@ permissions:
 
 jobs:
   contracts:
-    runs-on: ubuntu-24.04
+    if: >-
+      github.event.repository.private == false ||
+      (github.repository == 'ircfiber/site' && github.event_name == 'pull_request' &&
+       github.event.pull_request.head.repo.id == github.event.repository.id)
+    runs-on: ${{ github.event.repository.private && 'fiber-linux' || 'ubuntu-24.04' }}
     timeout-minutes: 18
     env:
       PACKAGE: ${{ inputs.package }}
@@ -68,10 +72,15 @@ jobs:
         run: |
           set -euo pipefail
           archive=ldc2-1.41.0-linux-x86_64
-          curl --fail --silent --show-error --location --max-time 120 -o ldc.tar.xz \
-            "https://github.com/ldc-developers/ldc/releases/download/v1.41.0/$archive.tar.xz"
-          echo '4a439457f0fe59e69d02fd6b57549fc3c87ad0f55ad9fb9e42507b6f8e327c8f  ldc.tar.xz' | sha256sum --check
-          tar -xf ldc.tar.xz
+          if [[ '${{ github.event.repository.private }}' == true ]]; then
+            source_file=/opt/ldc.tar.xz
+          else
+            source_file=ldc.tar.xz
+            curl --fail --silent --show-error --location --max-time 120 -o "$source_file" \
+              "https://github.com/ldc-developers/ldc/releases/download/v1.41.0/$archive.tar.xz"
+          fi
+          echo "4a439457f0fe59e69d02fd6b57549fc3c87ad0f55ad9fb9e42507b6f8e327c8f  $source_file" | sha256sum --check
+          tar -xf "$source_file"
           echo "$RUNNER_TEMP/$archive/bin" >> "$GITHUB_PATH"
       - name: Apply checked patches to the runner-local dependency cache
         run: |
