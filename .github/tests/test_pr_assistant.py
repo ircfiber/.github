@@ -226,6 +226,17 @@ for family in (socket.AF_INET, socket.AF_INET6):
         self.assertNotIn('untrusted', self.output.getvalue())
         self.assertNotIn('@someone', self.output.getvalue())
 
+    def test_prose_cannot_supply_the_only_evidence_for_a_runtime_bug(self):
+        for name, line in (('reader.py', '"""Open an empty archive."""'),
+                           ('reader.py', 'return history  # archive support'),
+                           ('reader.ts', 'const label = "archive";'),
+                           ('reader.rs', '// archive handling'),
+                           ('guide.md', 'The archive is empty.')):
+            with self.subTest(line=line):
+                self.files = [{'filename': name, 'patch': '@@ -0,0 +1 @@\n+' + line}]
+                self.run_event()
+                self.assertFalse(any(route.endswith('/reviews') for route, _ in self.writes))
+
     def test_quoted_operators_do_not_hide_a_boundary_regression(self):
         self.files = [MESSAGE_PATCH]
         finding = ('Line: 2\n'
