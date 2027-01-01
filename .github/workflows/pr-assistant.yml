@@ -9,24 +9,32 @@ on:
         type: boolean
         default: false
 
-permissions:
-  pull-requests: write
-  statuses: write
+      review-app-id:
+        description: Immutable reviewer App ID pinned in the trusted private caller
+        type: string
+        default: ''
+      review-bot-id:
+        description: Immutable account ID of that App's bot
+        type: string
+        default: ''
 
+# Inherit the caller's explicit token ceiling. App readers need checks: read,
+# pull-requests: read and statuses: write. Local reviewers write PRs, not Checks.
 jobs:
   assistant:
     if: >-
-      (!github.event.repository.private && github.ref_name == github.event.repository.default_branch &&
+      (!github.event.repository.private && !inputs.review-app-id && !inputs.review-bot-id &&
+       github.ref_name == github.event.repository.default_branch &&
        (github.event_name == 'workflow_dispatch' ||
         (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' &&
          github.event.workflow_run.path == '.github/workflows/review-request.yml' &&
          github.event.workflow_run.conclusion == 'success'))) ||
       (github.event_name == 'pull_request_target' && !github.event.pull_request.draft &&
-       github.event.repository.private && inputs.allow-private-runner &&
+       github.event.repository.private && (inputs.allow-private-runner || inputs.review-app-id || inputs.review-bot-id) &&
        contains(fromJSON('["ircfiber/site","ircfiber/infrastructure","ircfiber/linux","ircfiber/windows","ircfiber/ios","ircfiber/macos"]'), github.repository) &&
        contains(fromJSON('["opened","reopened","synchronize","ready_for_review"]'), github.event.action))
-    runs-on: ${{ github.event.repository.private && 'fiber-review' || 'ubuntu-24.04' }}
-    timeout-minutes: 16
+    runs-on: ${{ github.event.repository.private && !inputs.review-app-id && !inputs.review-bot-id && 'fiber-review' || 'ubuntu-24.04' }}
+    timeout-minutes: ${{ (inputs.review-app-id || inputs.review-bot-id) && 22 || 16 }}
     steps:
       - name: Resolve the current PR from GitHub metadata only
         id: resolve
@@ -89,6 +97,8 @@ jobs:
           PR_NUMBER: ${{ steps.resolve.outputs.number }}
           PR_HEAD: ${{ steps.resolve.outputs.head }}
           ALLOW_PRIVATE: ${{ inputs.allow-private-runner }}
+          REVIEW_APP_ID: ${{ inputs.review-app-id }}
+          REVIEW_BOT_ID: ${{ inputs.review-bot-id }}
         run: |
           import ctypes
           import difflib
@@ -99,6 +109,7 @@ jobs:
           import socket
           import subprocess
           import tempfile
+          import time
           from pathlib import Path
           from urllib.parse import quote
 
@@ -386,6 +397,57 @@ jobs:
               if level == 'error':
                   raise SystemExit(1)
 
+          def app_result(event, current, app_id, bot_id):
+              repo = event['repository']
+              if (not repo['private'] or repo['owner']['id'] != 372572411 or
+                      os.environ['GITHUB_EVENT_NAME'] != 'pull_request_target' or
+                      os.environ['ALLOW_PRIVATE'].lower() != 'false' or
+                      not all(re.fullmatch('[1-9][0-9]*', value) for value in (app_id, bot_id))):
+                  raise SystemExit('Pin both reviewer identities and disable local inference.')
+              number = event['number']
+              head, base = current['head']['sha'], current['base']['sha']
+              pr = event['pull_request']
+              if (current['state'] != 'open' or current['draft'] or current['number'] != number or
+                      head != pr['head']['sha'] or base != pr['base']['sha'] or
+                      current['base']['repo']['id'] != repo['id']):
+                  raise SystemExit('Superseded App comparison.')
+              if ((current['head']['repo'] or {}).get('id') != repo['id'] or
+                      current['user']['login'].lower() == 'dependabot[bot]'):
+                  return 'manual'
+
+              external = f'ifreview:{repo["id"]}:{number}:{head}'
+              route = (f'commits/{head}/check-runs?filter=all&per_page=100'
+                       f'&check_name=AI%20review&app_id={app_id}')
+              start = time.monotonic()
+              while time.monotonic() - start < 1200:
+                  page = api(route)
+                  checks = [c for c in page['check_runs'] if c.get('external_id') == external]
+                  if len(page['check_runs']) != page['total_count'] or len(checks) > 1:
+                      raise SystemExit('Incomplete or ambiguous reviewer Checks.')
+                  if checks:
+                      check, = checks
+                      if (check['app']['id'] != int(app_id) or check['name'] != 'AI review' or
+                              check['head_sha'] != head):
+                          raise SystemExit('Mismatched reviewer Check.')
+                      if check['status'] == 'completed':
+                          conclusion = check['conclusion']
+                          # Returning a cancelled PR to ready reuses the same Check.
+                          if conclusion == 'cancelled' and time.monotonic() - start < 60:
+                              time.sleep(20)
+                              continue
+                          result = re.fullmatch(r'Comparison base: `([a-f0-9]{40})`\n\nOutcome: `([a-z]+)`',
+                                                check['output']['text'] or '')
+                          if not result or result[1] != base:
+                              raise SystemExit('Missing or stale reviewer comparison.')
+                          outcome = result[2]
+                          if conclusion == 'success' and outcome in {'posted', 'none'}:
+                              return 'posted' if outcome == 'posted' else 'checked'
+                          if conclusion == 'neutral' and outcome in {'empty', 'quality', 'budget', 'duplicate'}:
+                              return 'duplicate' if outcome == 'duplicate' else 'manual'
+                          raise SystemExit('Review unavailable or cancelled. Rerun after recovery.')
+                  time.sleep(20)
+              raise SystemExit('Timed out waiting for the reviewer App.')
+
           def main(event):
               number = event['number']
               head = event['pull_request']['head']['sha']
@@ -454,14 +516,16 @@ jobs:
 
           if __name__ == '__main__':
               head = os.environ['PR_HEAD']
+              trigger = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
               event = {'number': int(os.environ['PR_NUMBER']), 'pull_request': {'head': {'sha': head}},
-                       'repository': json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())['repository']}
+                       'repository': trigger['repository']}
               initial = api(f"pulls/{event['number']}")
               if initial['state'] != 'open' or initial['draft'] or initial['head']['sha'] != head:
                   raise SystemExit('Superseded comparison')
               api(f'statuses/{head}', {'context': 'Review evidence', 'state': 'pending',
                                        'description': 'Checking the current PR and previous findings'})
-              result = main(event)
+              app, bot = os.environ['REVIEW_APP_ID'], os.environ['REVIEW_BOT_ID']
+              result = app_result(trigger, initial, app, bot) if app or bot else main(event)
               with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
                   print(f'review={result or "checked"}', file=out)
                   print(f'base={initial["base"]["sha"]}', file=out)
@@ -475,6 +539,7 @@ jobs:
           PR_HEAD: ${{ steps.resolve.outputs.head }}
           REVIEW: ${{ steps.advisory.outputs.review }}
           REVIEW_BASE: ${{ steps.advisory.outputs.base }}
+          REVIEW_BOT_ID: ${{ inputs.review-bot-id }}
         run: |
           import json
           import os
@@ -498,15 +563,18 @@ jobs:
                       return
                   page += 1
 
+          def advisory(review, bot_id):
+              user = review.get('user') or {}
+              return (review['state'] == 'COMMENTED' and user.get('type') == 'Bot' and
+                      ((user.get('id') == 41898282 and user.get('login') == 'github-actions[bot]') or
+                       (bot_id and user.get('id') == bot_id)) and
+                      (review.get('body') or '').startswith('<!-- pr-assistant:local-v1 -->'))
+
           def findings(reviews):
               # One decision covers identical legacy reposts, never unrelated files.
               unique = {}
               for review in reviews:
-                  body = review.get('body') or ''
-                  if (review['state'] != 'COMMENTED' or
-                          (review.get('user') or {}).get('login') != 'github-actions[bot]' or
-                          not body.startswith('<!-- pr-assistant:local-v1 -->')):
-                      continue
+                  body = review['body']
                   question = re.search(r'\*\*Check\*\*: `([^`\n]+)`', body)
                   path = re.search(r'/blob/[a-f0-9]{40}/([^)\n]+)#L\d+', body)
                   key = (path[1] if path else '', question[1] if question else review['id'])
@@ -539,9 +607,17 @@ jobs:
 
           def outstanding(number, head, result):
               reviews = list(pages(f'pulls/{number}/reviews'))
-              required = findings(reviews)
+              bot_id = int(os.environ.get('REVIEW_BOT_ID') or 0)
+              marked = [r for r in reviews if advisory(r, bot_id)]
+              required = findings(marked)
               if result == 'manual':
                   required['manual'] = None
+              elif result == 'posted' and bot_id:
+                  if sum(r['commit_id'] == head and r['user']['id'] == bot_id for r in marked) != 1:
+                      raise SystemExit('Expected one visible App review on this head.')
+              elif result == 'duplicate' and bot_id:
+                  if not required:
+                      raise SystemExit('The original advisory review is not visible.')
               elif result != 'checked' and result not in required:
                   raise SystemExit('Review failed or not yet visible. Rerun Pull request feedback.')
               if not required:
