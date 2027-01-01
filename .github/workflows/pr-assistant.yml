@@ -16,19 +16,78 @@ permissions:
 jobs:
   assistant:
     if: >-
-      github.event_name == 'pull_request_target' && !github.event.pull_request.draft &&
-      (!github.event.repository.private ||
-       (inputs.allow-private-runner &&
-        contains(fromJSON('["ircfiber/site","ircfiber/infrastructure","ircfiber/linux","ircfiber/windows","ircfiber/ios","ircfiber/macos"]'), github.repository))) &&
-      contains(fromJSON('["opened","reopened","synchronize","ready_for_review"]'), github.event.action)
+      (!github.event.repository.private && github.ref_name == github.event.repository.default_branch &&
+       (github.event_name == 'workflow_dispatch' ||
+        (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' &&
+         github.event.workflow_run.path == '.github/workflows/review-request.yml' &&
+         github.event.workflow_run.conclusion == 'success'))) ||
+      (github.event_name == 'pull_request_target' && !github.event.pull_request.draft &&
+       github.event.repository.private && inputs.allow-private-runner &&
+       contains(fromJSON('["ircfiber/site","ircfiber/infrastructure","ircfiber/linux","ircfiber/windows","ircfiber/ios","ircfiber/macos"]'), github.repository) &&
+       contains(fromJSON('["opened","reopened","synchronize","ready_for_review"]'), github.event.action))
     runs-on: ${{ github.event.repository.private && 'fiber-review' || 'ubuntu-24.04' }}
     timeout-minutes: 16
     steps:
-      - name: Label changes and review the current head without running PR code
-        id: advisory
+      - name: Resolve the current PR from GitHub metadata only
+        id: resolve
         shell: python3 -I {0}
         env:
           GH_TOKEN: ${{ github.token }}
+        run: |
+          import json
+          import os
+          import re
+          import subprocess
+          from pathlib import Path
+          from urllib.parse import urlencode
+
+          def api(route):
+              return json.loads(subprocess.check_output(
+                  ['gh', 'api', f'repos/{os.environ["GITHUB_REPOSITORY"]}/{route}']))
+
+          def resolve(event):
+              if 'workflow_run' in event:
+                  # Never consume files, caches, outputs or artifacts from the PR workflow.
+                  run = event['workflow_run']
+                  source = run.get('head_repository')
+                  if not source:
+                      return None
+                  query = urlencode({'state': 'open', 'base': event['repository']['default_branch'],
+                                     'head': source['owner']['login'] + ':' + run['head_branch']})
+                  matches = [pr for pr in api('pulls?' + query)
+                             if pr['head']['sha'] == run['head_sha'] and
+                             (pr['head']['repo'] or {}).get('id') == source['id']]
+                  if len(matches) != 1:
+                      return None
+                  pr = matches[0]
+              elif 'pull_request' in event:
+                  pr = event['pull_request']
+              else:
+                  number = int(event['inputs']['number'])
+                  pr = api(f'pulls/{number}')
+              if pr['state'] != 'open' or pr['draft']:
+                  return None
+              head = pr['head']['sha']
+              if not re.fullmatch('[a-f0-9]{40}', head):
+                  raise SystemExit('Invalid head revision')
+              return int(pr['number']), head
+
+          if __name__ == '__main__':
+              target = resolve(json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text()))
+              if target:
+                  with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+                      print(f'number={target[0]}\nhead={target[1]}', file=out)
+              else:
+                  print('Not an active, matching pull request.')
+
+      - name: Label changes and review the current head without running PR code
+        id: advisory
+        if: steps.resolve.outputs.number != ''
+        shell: python3 -I {0}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ steps.resolve.outputs.number }}
+          PR_HEAD: ${{ steps.resolve.outputs.head }}
           ALLOW_PRIVATE: ${{ inputs.allow-private-runner }}
         run: |
           import ctypes
@@ -394,8 +453,9 @@ jobs:
               return review.get('id')
 
           if __name__ == '__main__':
-              event = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
-              head = event['pull_request']['head']['sha']
+              head = os.environ['PR_HEAD']
+              event = {'number': int(os.environ['PR_NUMBER']), 'pull_request': {'head': {'sha': head}},
+                       'repository': json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())['repository']}
               initial = api(f"pulls/{event['number']}")
               if initial['state'] != 'open' or initial['draft'] or initial['head']['sha'] != head:
                   raise SystemExit('Superseded comparison')
@@ -407,10 +467,12 @@ jobs:
                   print(f'base={initial["base"]["sha"]}', file=out)
 
       - name: Require evidence for every finding on this head
-        if: always() && !cancelled()
+        if: always() && !cancelled() && steps.resolve.outputs.number != ''
         shell: python3 -I {0}
         env:
           GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ steps.resolve.outputs.number }}
+          PR_HEAD: ${{ steps.resolve.outputs.head }}
           REVIEW: ${{ steps.advisory.outputs.review }}
           REVIEW_BASE: ${{ steps.advisory.outputs.base }}
         run: |
@@ -529,4 +591,4 @@ jobs:
                   raise SystemExit(description)
 
           if __name__ == '__main__':
-              gate(json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text()))
+              gate({'number': int(os.environ['PR_NUMBER']), 'pull_request': {'head': {'sha': os.environ['PR_HEAD']}}})
