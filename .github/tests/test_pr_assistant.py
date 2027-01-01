@@ -282,16 +282,17 @@ for family in (socket.AF_INET, socket.AF_INET6):
                            DIGEST=hashlib.sha256(model.read_bytes()).hexdigest())
             self.event['repository']['private'] = True
             os.environ['ALLOW_PRIVATE'] = 'true'
-            for replies in ([b'NONE'], [OUTPUT.encode(), b'KEEP'],
-                            [OUTPUT.encode(), b'Before: No entries.\nAfter: No entries.\nVerdict: KEEP'],
-                            [OUTPUT.encode(), b'Before: No entries.\nAfter: Unknown.\nVerdict: DROP'],
+            for replies in ([b'NONE'], [OUTPUT.encode(), b'Yes'],
+                            [OUTPUT.encode(), b'Before: No entries.\nAfter: No entries.\nRegression supported: Yes'],
+                            [OUTPUT.encode(), b'Before: No entries.\nAfter: Error.\nRegression supported: No'],
+                            [OUTPUT.encode(), b'Before: No entries.\nAfter: Unknown.\nRegression supported: Unclear'],
                             [OUTPUT.encode(), b'unknown']):
                 with self.subTest(replies=replies), patch.object(subprocess, 'check_output', side_effect=replies):
                     self.run_event()
                     self.assertFalse(any(route.endswith('/reviews') for route, _ in self.writes))
             self.assertIn('no supported finding', self.output.getvalue())
             self.assertIn('unsupported finding', self.output.getvalue())
-            supported = b'Before: No entries.\nAfter: IndexError.\nVerdict: KEEP [end of text]\n'
+            supported = b'Before: No entries.\nAfter: IndexError.\nRegression supported: Yes [end of text]\n'
             with patch.object(subprocess, 'check_output', side_effect=[OUTPUT.encode(), supported]):
                 self.run_event()
             self.assertIn('Open an empty archive', self.writes[-1][1]['body'])
