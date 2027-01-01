@@ -361,6 +361,92 @@ class ResolutionTests(unittest.TestCase):
         self.assertIsNone(self.ns['resolve']({'pull_request': self.pr}))
 
 
+class AppReaderTests(unittest.TestCase):
+    def setUp(self):
+        self.ns = {'__name__': 'assistant'}
+        exec(compile(STEP, str(WORKFLOW), 'exec'), self.ns)
+        self.enterContext(patch.dict(os.environ, {
+            'GITHUB_EVENT_NAME': 'pull_request_target', 'ALLOW_PRIVATE': 'false'}))
+        self.event = {'number': 17, 'repository': {'id': 11, 'private': True, 'owner': {'id': 372572411}},
+                      'pull_request': {'head': {'sha': HEAD}, 'base': {'sha': BASE}}}
+        self.current = {'state': 'open', 'draft': False, 'number': 17, 'user': {'login': 'author'},
+                        'base': {'sha': BASE, 'repo': {'id': 11}}, 'head': {'sha': HEAD, 'repo': {'id': 11}}}
+        self.check = {'head_sha': HEAD, 'app': {'id': 47}, 'external_id': f'ifreview:11:17:{HEAD}',
+                      'name': 'AI review', 'status': 'completed', 'conclusion': 'success',
+                      'output': {'text': f'Comparison base: `{BASE}`\n\nOutcome: `none`'}}
+        self.now = 0
+        self.pages = []
+        self.ns['api'] = self.api
+        self.enterContext(patch.object(self.ns['time'], 'monotonic', side_effect=lambda: self.now))
+        self.enterContext(patch.object(self.ns['time'], 'sleep', side_effect=self.advance))
+
+    def advance(self, seconds):
+        self.now += seconds
+
+    def api(self, route):
+        if not route.startswith(f'commits/{HEAD}/check-runs?'):
+            self.fail('Reader attempted an operation other than reading Checks on the PR head')
+        return self.pages.pop(0) if self.pages else {'check_runs': [self.check], 'total_count': 1}
+
+    def read(self, app='47', bot='99'):
+        return self.ns['app_result'](self.event, self.current, app, bot)
+
+    def test_missing_queued_cancelled_and_reready_check_then_verified_result(self):
+        for row in (dict(self.check, external_id=f'ifreview:11:18:{HEAD}'),
+                    dict(self.check, conclusion='cancelled'), dict(self.check, status='in_progress')):
+            self.pages.append({'check_runs': [row], 'total_count': 1})
+        self.assertEqual(self.read(), 'checked')
+        self.assertFalse(self.pages)
+        self.check['output']['text'] = f'Comparison base: `{BASE}`\n\nOutcome: `posted`'
+        self.assertEqual(self.read(), 'posted')
+
+    def test_unverified_ambiguous_stale_and_missing_checks_never_pass(self):
+        for changes in (dict(app={'id': 48}), dict(head_sha=BASE), dict(name='Other'),
+                        dict(output={'text': self.check['output']['text'].replace(BASE, HEAD)}),
+                        dict(output={'text': ''}), dict(conclusion='neutral'), dict(conclusion='failure')):
+            self.pages = [{'check_runs': [dict(self.check, **changes)], 'total_count': 1}]
+            with self.subTest(changes=changes), self.assertRaises(SystemExit):
+                self.read()
+        for rows in ([self.check], [self.check, self.check]):
+            self.pages = [{'check_runs': rows, 'total_count': 2}]
+            with self.assertRaises(SystemExit):
+                self.read()
+        self.check['status'] = 'queued'
+        with self.assertRaisesRegex(SystemExit, 'Timed out'):
+            self.read()
+
+    def test_unavailable_is_not_a_clean_sample(self):
+        self.check['conclusion'] = 'neutral'
+        for outcome in ('duplicate', 'empty', 'budget', 'quality', 'service', 'unknown'):
+            self.check['output']['text'] = f'Comparison base: `{BASE}`\n\nOutcome: `{outcome}`'
+            with self.subTest(outcome=outcome):
+                if outcome in {'service', 'unknown'}:
+                    with self.assertRaises(SystemExit):
+                        self.read()
+                else:
+                    self.assertEqual(self.read(), 'duplicate' if outcome == 'duplicate' else 'manual')
+
+    def test_untrusted_or_superseded_trigger_never_consumes_a_check(self):
+        self.ns['api'] = lambda route: self.fail('Unexpected Check request')
+        for args in (('', '99'), ('47', '0'), ('bad', '99')):
+            with self.assertRaises(SystemExit):
+                self.read(*args)
+        for change in ({'ALLOW_PRIVATE': 'true'}, {'GITHUB_EVENT_NAME': 'pull_request'}):
+            with patch.dict(os.environ, change), self.assertRaises(SystemExit):
+                self.read()
+        for change in ({'draft': True}, {'state': 'closed'}, {'number': 18},
+                       {'base': {'sha': HEAD, 'repo': {'id': 11}}}, {'head': {'sha': BASE}}):
+            with patch.dict(self.current, change), self.assertRaises(SystemExit):
+                self.read()
+        with patch.dict(self.event['repository'], owner={'id': 12}), self.assertRaises(SystemExit):
+            self.read()
+        self.current['head']['repo'] = None
+        self.assertEqual(self.read(), 'manual')
+        self.current['head']['repo'] = {'id': 11}
+        self.current['user']['login'] = 'dependabot[bot]'
+        self.assertEqual(self.read(), 'manual')
+
+
 class EvidenceTests(unittest.TestCase):
     def setUp(self):
         self.ns = {'__name__': 'evidence'}
@@ -371,7 +457,7 @@ class EvidenceTests(unittest.TestCase):
             'GITHUB_REPOSITORY': 'ircfiber/example', 'REVIEW': 'checked', 'REVIEW_BASE': BASE}))
         self.event = {'number': 17, 'pull_request': {'head': {'sha': HEAD}}}
         self.current = {'head': {'sha': HEAD}, 'base': {'sha': BASE}, 'state': 'open', 'draft': False}
-        self.finding = {'id': 19, 'user': {'login': 'github-actions[bot]', 'type': 'Bot'},
+        self.finding = {'id': 19, 'user': {'id': 41898282, 'login': 'github-actions[bot]', 'type': 'Bot'},
                         'state': 'COMMENTED', 'commit_id': BASE, 'body':
                         '<!-- pr-assistant:local-v1 -->\n**Check**: `Could an empty archive crash?`'}
         self.reviews = [self.finding]
@@ -463,6 +549,43 @@ class EvidenceTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.ns['gate'](self.event)
         self.assertEqual(self.statuses, [])
+
+    def test_app_post_needs_one_authentic_visible_review_and_a_current_decision(self):
+        os.environ.update(REVIEW_BOT_ID='99', REVIEW='posted')
+        bot = {'id': 99, 'type': 'Bot', 'login': 'reviewer[bot]'}
+        app = dict(self.finding, id=21, user=bot, commit_id=HEAD)
+        for bad in (dict(app, user=dict(bot, id=100)), dict(app, user=dict(bot, type='User')),
+                    dict(app, commit_id=BASE), dict(app, state='APPROVED'), dict(app, body='Other comment')):
+            self.reviews = [bad]
+            with self.assertRaises(SystemExit):
+                self.ns['gate'](self.event)
+        self.reviews = [app, dict(app, id=22)]
+        with self.assertRaises(SystemExit):
+            self.ns['gate'](self.event)
+        self.assertFalse(self.statuses)
+        self.reviews = [app, dict(self.finding, body=self.finding['body'].replace('empty', 'large'))]
+        self.blocked()
+        details = 'Source: latest.py\nResult: Both paths passed the regression suite.'
+        self.decide('21 covered', details)
+        self.blocked()
+        self.decide('19 covered', details)
+        self.current['base']['sha'] = HEAD
+        with self.assertRaises(SystemExit):
+            self.ns['gate'](self.event)
+        self.current['base']['sha'] = BASE
+        self.ns['gate'](self.event)
+        self.assertEqual(self.statuses, ['success'])
+
+    def test_app_duplicate_requires_the_original_finding_and_its_disposition(self):
+        os.environ.update(REVIEW_BOT_ID='99', REVIEW='duplicate')
+        self.reviews.clear()
+        with self.assertRaises(SystemExit):
+            self.ns['gate'](self.event)
+        self.reviews.append(self.finding)
+        self.blocked()
+        self.decide('19 covered', 'Source: latest.py\nResult: Both paths passed the regression suite.')
+        self.ns['gate'](self.event)
+        self.assertEqual(self.statuses, ['success'])
 
     def test_only_the_bot_can_create_an_obligation(self):
         self.finding['user'] = {'type': 'User', 'login': 'contributor'}
