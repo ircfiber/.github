@@ -15,7 +15,7 @@ import yaml
 
 WORKFLOW = Path(__file__).resolve().parents[1] / 'workflows' / 'pr-assistant.yml'
 STEPS = yaml.safe_load(WORKFLOW.read_text())['jobs']['assistant']['steps']
-STEP = STEPS[0]['run']
+STEP = STEPS[1]['run']
 HEAD = 'a' * 40
 BASE = 'b' * 40
 MESSAGE_PATCH = {
@@ -327,10 +327,44 @@ for family in (socket.AF_INET, socket.AF_INET6):
         self.assertIn('backend/reader.py#L9', self.writes[-1][1]['body'])
 
 
+class ResolutionTests(unittest.TestCase):
+    def setUp(self):
+        self.ns = {'__name__': 'resolve'}
+        exec(compile(STEPS[0]['run'], str(WORKFLOW), 'exec'), self.ns)
+        self.pr = {'number': 17, 'head': {'sha': HEAD, 'repo': {'id': 2}}, 'state': 'open', 'draft': False}
+        self.run = {'head_sha': HEAD, 'head_branch': 'fix/handle&more',
+                    'head_repository': {'id': 2, 'owner': {'login': 'contributor'}}}
+
+    def test_matches_only_the_open_head_from_the_triggering_repository(self):
+        def lookup(route):
+            self.assertEqual(route, 'pulls?state=open&base=main&head=contributor%3Afix%2Fhandle%26more')
+            return [self.pr]
+        self.ns['api'] = lookup
+        event = {'workflow_run': self.run, 'repository': {'default_branch': 'main'}}
+        self.assertEqual(self.ns['resolve'](event), (17, HEAD))
+        self.run['head_sha'] = BASE
+        self.assertIsNone(self.ns['resolve'](event))
+        self.run['head_sha'] = HEAD
+        self.pr['head']['repo'] = {'id': 4}
+        self.assertIsNone(self.ns['resolve'](event))
+
+    def test_dispatch_looks_up_the_current_head_and_ignores_closed_or_draft_prs(self):
+        def lookup(route):
+            self.assertEqual(route, 'pulls/17')
+            return self.pr
+        self.ns['api'] = lookup
+        event = {'inputs': {'number': '17'}}
+        self.assertEqual(self.ns['resolve'](event), (17, HEAD))
+        self.pr['draft'] = True
+        self.assertIsNone(self.ns['resolve'](event))
+        self.pr.update(draft=False, state='closed')
+        self.assertIsNone(self.ns['resolve']({'pull_request': self.pr}))
+
+
 class EvidenceTests(unittest.TestCase):
     def setUp(self):
         self.ns = {'__name__': 'evidence'}
-        exec(compile(STEPS[1]['run'], str(WORKFLOW), 'exec'), self.ns)
+        exec(compile(STEPS[2]['run'], str(WORKFLOW), 'exec'), self.ns)
         temp = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(patch.dict(os.environ, {
             'GITHUB_STEP_SUMMARY': f'{temp}/summary', 'GITHUB_RUN_ID': '27',
