@@ -44,6 +44,9 @@ One free account works in every app.
 
 ## Community
 
+- **Follow development:** [roadmap](https://github.com/ircfiber/.github/discussions/4) · [engineering notes](https://github.com/ircfiber/.github/discussions/categories/announcements) · [what shipped](https://ircfiber.com/changelog).
+- **Join the conversation:** [share an idea](https://github.com/ircfiber/.github/discussions/categories/ideas), [ask a question](https://github.com/ircfiber/.github/discussions/categories/q-a) or [vote in a poll](https://github.com/ircfiber/.github/discussions/categories/polls).
+- **Pick a first contribution:** [Android](https://github.com/ircfiber/android/labels/good%20first%20issue) · [Engine](https://github.com/ircfiber/engine/labels/good%20first%20issue) · [Common](https://github.com/ircfiber/common/labels/good%20first%20issue).
 - **Get help:** visit [support](https://ircfiber.com/support) or join `#support` on `irc.ircfiber.com` (port `6697`, TLS).
 - **Contribute:** read the [contribution guide](https://github.com/ircfiber/.github/blob/main/CONTRIBUTING.md) and [code of conduct](https://github.com/ircfiber/.github/blob/main/CODE_OF_CONDUCT.md).
 - **Report a vulnerability:** follow the [security policy](https://github.com/ircfiber/.github/blob/main/SECURITY.md) to reach us privately.

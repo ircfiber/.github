@@ -4,6 +4,8 @@
 
 | I want to… | Start here |
 | --- | --- |
+| See what’s planned or read engineering notes | [Roadmap](https://github.com/ircfiber/.github/discussions/4) · [Announcements](https://github.com/ircfiber/.github/discussions/categories/announcements) |
+| Discuss an idea, ask a general question or vote in a poll | [Discussions](https://github.com/ircfiber/.github/discussions) |
 | Get help with my account, client, or network | [Support](SUPPORT.md) |
 | Report a vulnerability in confidence | [Security policy](SECURITY.md) |
 | Report a bug, propose a change, or open a pull request | [Contribution guide](CONTRIBUTING.md) |
