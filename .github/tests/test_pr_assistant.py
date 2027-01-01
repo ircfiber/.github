@@ -206,6 +206,17 @@ for family in (socket.AF_INET, socket.AF_INET6):
         self.assertNotIn('untrusted', self.output.getvalue())
         self.assertNotIn('@someone', self.output.getvalue())
 
+    def test_mentioning_an_actual_change_is_not_evidence_of_a_regression(self):
+        self.files = [{'filename': 'feedback.yml', 'patch': '@@ -1 +1 @@\n+types: [closed, converted_to_draft]'}]
+        vague = ('Line: 1\n'
+                 "Check: Could the addition of 'closed' and 'converted_to_draft' types cause unintended behavior?\n"
+                 'Test: Create a pull request, convert it to a draft, and then close it.\n'
+                 'Expect: The feedback workflow should not be triggered.')
+        self.ns['infer'] = lambda diff, private, sources: self.ns['parse_output'](vague, sources)
+        self.run_event()
+        self.assertIn('unspecified impact', self.output.getvalue())
+        self.assertFalse(any(route.endswith('/reviews') for route, _ in self.writes))
+
     def test_no_finding_and_unsubstantiated_findings_do_not_post(self):
         import hashlib
         with tempfile.TemporaryDirectory() as folder:
