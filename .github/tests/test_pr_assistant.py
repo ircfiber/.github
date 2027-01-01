@@ -17,6 +17,13 @@ WORKFLOW = Path(__file__).resolve().parents[1] / 'workflows' / 'pr-assistant.yml
 STEP = yaml.safe_load(WORKFLOW.read_text())['jobs']['assistant']['steps'][0]['run']
 HEAD = 'a' * 40
 BASE = 'b' * 40
+MESSAGE_PATCH = {
+    'filename': 'compose.py',
+    'patch': ('@@ -1,4 +1,4 @@\n def send_message(message):\n'
+              '     # A message of exactly 500 characters fits on one line.\n'
+              '-    if len(message) > 500:\n+    if len(message) >= 500:\n'
+              '         raise ValueError("Message too long")'),
+}
 OUTPUT = ('Line: 1\n'
           'Check: Could indexing archive fail when no messages exist?\n'
           'Test: Open an empty archive with a valid reader.\n'
@@ -205,6 +212,29 @@ for family in (socket.AF_INET, socket.AF_INET6):
         self.assertIn('quality gate rejected', self.output.getvalue())
         self.assertNotIn('untrusted', self.output.getvalue())
         self.assertNotIn('@someone', self.output.getvalue())
+
+    def test_quoted_operators_do_not_hide_a_boundary_regression(self):
+        self.files = [MESSAGE_PATCH]
+        finding = ('Line: 2\n'
+                   'Check: Could the change from `>` to `>=` incorrectly reject a message of exactly 500 characters?\n'
+                   'Test: Send a message that is exactly 500 characters long.\n'
+                   'Expect: The message should be accepted without raising a ValueError.')
+        self.ns['infer'] = lambda diff, private, sources: self.ns['parse_output'](finding, sources)
+        self.run_event()
+        body = self.writes[-1][1]['body']
+        self.assertIn(f'/blob/{HEAD}/compose.py#L3', body)
+        self.assertIn("from '>' to '>='", body)
+        self.assertNotIn('`>=`', body)
+
+    @unittest.skipUnless(os.getenv('RUN_REVIEW_MODEL') == '1', 'requires the pinned public model and Docker')
+    def test_model_recognizes_an_inclusive_message_limit(self):
+        diff, sources, _ = self.ns['sample']([MESSAGE_PATCH])
+        finding = self.local_infer(diff, False, sources)
+        self.assertIsNotNone(finding, 'The reviewer missed the 500-character regression')
+        key, concern, test, expected = finding
+        self.assertEqual(sources[key][:2], ('compose.py', 3))
+        self.assertIn('500', concern + test)
+        self.assertRegex(expected.lower(), r'accept|succeed|without|no (?:error|exception)|not (?:raise|reject)')
 
     def test_mentioning_an_actual_change_is_not_evidence_of_a_regression(self):
         self.files = [{'filename': 'feedback.yml', 'patch': '@@ -1 +1 @@\n+types: [closed, converted_to_draft]'}]
