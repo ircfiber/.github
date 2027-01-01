@@ -1,0 +1,34 @@
+name: PR reviewer quality
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, closed]
+    paths:
+      - .github/workflows/pr-assistant.yml
+      - .github/workflows/feedback.yml
+      - .github/workflows/review-quality.yml
+      - .github/tests/test_pr_assistant.py
+
+concurrency:
+  group: review-quality-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    if: >-
+      github.event.action != 'closed' && !github.event.pull_request.draft &&
+      github.event.pull_request.head.repo.id == github.event.repository.id &&
+      github.event.pull_request.user.login != 'dependabot[bot]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Check the offline gates and a known boundary regression without posting
+        env:
+          RUN_REVIEW_MODEL: '1'
+        run: /usr/bin/python3 -I -B .github/tests/test_pr_assistant.py -v
