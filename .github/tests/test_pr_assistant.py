@@ -229,7 +229,20 @@ for family in (socket.AF_INET, socket.AF_INET6):
     @unittest.skipUnless(os.getenv('RUN_REVIEW_MODEL') == '1', 'requires the pinned public model and Docker')
     def test_model_recognizes_an_inclusive_message_limit(self):
         diff, sources, _ = self.ns['sample']([MESSAGE_PATCH])
-        finding = self.local_infer(diff, False, sources)
+        # Only this fixed, public fixture is traced. Never log production PR output.
+        completions = []
+        run = subprocess.check_output
+
+        def capture(*args, **kwargs):
+            reply = run(*args, **kwargs)
+            completions.append(reply)
+            return reply
+
+        with patch.object(subprocess, 'check_output', side_effect=capture):
+            try:
+                finding = self.local_infer(diff, False, sources)
+            except self.ns['Rejected'] as error:
+                self.fail(f'Boundary rejected: {error}; synthetic replies: {completions!a}')
         self.assertIsNotNone(finding, 'The reviewer missed the 500-character regression')
         key, concern, test, expected = finding
         self.assertEqual(sources[key][:2], ('compose.py', 3))
