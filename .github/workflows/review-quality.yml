@@ -6,6 +6,7 @@ on:
     paths:
       - .github/workflows/pr-assistant.yml
       - .github/workflows/feedback.yml
+      - .github/workflows/review-request.yml
       - .github/workflows/review-quality.yml
       - .github/tests/test_pr_assistant.py
 
