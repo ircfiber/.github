@@ -329,6 +329,7 @@ for family in (socket.AF_INET, socket.AF_INET6):
 
 class ResolutionTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.dict(os.environ, GITHUB_EVENT_NAME='workflow_run'))
         self.ns = {'__name__': 'resolve'}
         exec(compile(STEPS[0]['run'], str(WORKFLOW), 'exec'), self.ns)
         self.pr = {'number': 17, 'head': {'sha': HEAD, 'repo': {'id': 2}}, 'state': 'open', 'draft': False}
@@ -359,6 +360,56 @@ class ResolutionTests(unittest.TestCase):
         self.assertIsNone(self.ns['resolve'](event))
         self.pr.update(draft=False, state='closed')
         self.assertIsNone(self.ns['resolve']({'pull_request': self.pr}))
+
+
+class TransitionTests(unittest.TestCase):
+    def setUp(self):
+        self.bridge, self.blob = 'c' * 40, 'd' * 40
+        self.enterContext(patch.dict(os.environ, GITHUB_EVENT_NAME='push',
+                                     GITHUB_SHA=self.bridge, TRANSITION_BLOB=self.blob))
+        self.event = {'repository': {'id': 11, 'owner': {'id': 372572411}, 'private': True,
+                                     'default_branch': 'main'},
+                      'sender': {'type': 'User', 'id': 157747}, 'created': True,
+                      'before': '0' * 40, 'after': self.bridge, 'ref': f'refs/heads/ci/review-transition/17-{HEAD}'}
+        self.commit = {'sha': self.bridge, 'parents': [{'sha': BASE}],
+                       'files': [{'filename': '.github/workflows/review-transition.yml', 'status': 'added'}]}
+        self.pr = {'state': 'open', 'number': 17, 'draft': False, 'changed_files': 1, 'user': {'id': 157747},
+                   'base': {'sha': BASE, 'repo': {'id': 11}, 'ref': 'main'},
+                   'head': {'sha': HEAD, 'repo': {'id': 11}}}
+        self.file = {'filename': '.github/workflows/feedback.yml', 'status': 'modified', 'sha': self.blob}
+        self.routes = {f'commits/{self.bridge}': self.commit, 'pulls/17': self.pr, 'pulls/17/files': [self.file]}
+        ns = {'__name__': 'resolve'}
+        exec(compile(STEPS[0]['run'], str(WORKFLOW), 'exec'), ns)
+        ns['api'] = self.routes.__getitem__
+        self.resolve = ns['resolve']
+
+    def test_new_owner_ref_binds_both_replacement_and_first_caller_to_the_comparison(self):
+        for status in ('modified', 'added'):
+            self.file['status'] = status
+            self.assertEqual(self.resolve(self.event), (17, HEAD, BASE))
+
+    def test_other_actor_updated_ref_or_untrusted_parent_cannot_trigger_evidence(self):
+        for obj, change in (
+                (self.event['sender'], {'id': 2}), (self.event['sender'], {'type': 'Bot'}),
+                (self.event, {'created': False}), (self.event, {'before': HEAD}),
+                (self.event, {'ref': 'refs/heads/main'}), (self.event, {'after': HEAD}),
+                (self.event['repository'], {'private': False}), (self.event['repository']['owner'], {'id': 2}),
+                (self.commit, {'parents': [{'sha': HEAD}]}),
+                (self.commit, {'parents': [{'sha': BASE}, {'sha': HEAD}]}),
+                (self.commit, {'files': self.commit['files'] + [self.file]}),
+                (self.commit['files'][0], {'status': 'modified'})):
+            with self.subTest(change=change), patch.dict(obj, change), self.assertRaises(SystemExit):
+                self.resolve(self.event)
+
+    def test_fork_unrelated_change_or_replaced_caller_cannot_borrow_the_transition(self):
+        for obj, change in (
+                (self.pr, {'draft': True}), (self.pr, {'state': 'closed'}), (self.pr, {'changed_files': 2}),
+                (self.pr['user'], {'id': 2}), (self.pr['head'], {'sha': BASE}),
+                (self.pr['head'], {'repo': {'id': 99}}), (self.pr['base'], {'ref': 'other'}),
+                (self.file, {'status': 'removed'}), (self.file, {'filename': 'app.py'}),
+                (self.file, {'sha': HEAD}), (self.routes, {'pulls/17/files': [self.file, self.file]})):
+            with self.subTest(change=change), patch.dict(obj, change), self.assertRaises(SystemExit):
+                self.resolve(self.event)
 
 
 class AppReaderTests(unittest.TestCase):
@@ -399,6 +450,18 @@ class AppReaderTests(unittest.TestCase):
         self.assertFalse(self.pages)
         self.check['output']['text'] = f'Comparison base: `{BASE}`\n\nOutcome: `posted`'
         self.assertEqual(self.read(), 'posted')
+
+    def test_transition_still_needs_a_verified_check_for_the_resolved_head_and_base(self):
+        os.environ.update(GITHUB_EVENT_NAME='push', PR_NUMBER='17', PR_HEAD=HEAD, TRANSITION_BASE=BASE)
+        del self.event['pull_request'], self.event['number']
+        self.assertEqual(self.read(), 'checked')
+        self.check['app']['id'] = 48
+        with self.assertRaises(SystemExit):
+            self.read()
+        self.check['app']['id'] = 47
+        for change in ({'PR_HEAD': BASE}, {'TRANSITION_BASE': HEAD}, {'PR_NUMBER': '18'}):
+            with patch.dict(os.environ, change), self.assertRaises(SystemExit):
+                self.read()
 
     def test_unverified_ambiguous_stale_and_missing_checks_never_pass(self):
         for changes in (dict(app={'id': 48}), dict(head_sha=BASE), dict(name='Other'),

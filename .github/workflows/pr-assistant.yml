@@ -17,22 +17,31 @@ on:
         description: Immutable account ID of that App's bot
         type: string
         default: ''
+      transition-blob:
+        description: Exact reviewed feedback.yml blob for an owner-created first-switch ref only
+        type: string
+        default: ''
 
 # Inherit the caller's explicit token ceiling. App readers need checks: read,
 # pull-requests: read and statuses: write. Local reviewers write PRs, not Checks.
+# An isolated transition caller additionally reads its own commit's parent and paths.
 jobs:
   assistant:
     if: >-
-      (!github.event.repository.private && !inputs.review-app-id && !inputs.review-bot-id &&
+      (!github.event.repository.private && !inputs.review-app-id && !inputs.review-bot-id && !inputs.transition-blob &&
        github.ref_name == github.event.repository.default_branch &&
        (github.event_name == 'workflow_dispatch' ||
         (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' &&
          github.event.workflow_run.path == '.github/workflows/review-request.yml' &&
          github.event.workflow_run.conclusion == 'success'))) ||
-      (github.event_name == 'pull_request_target' && !github.event.pull_request.draft &&
-       github.event.repository.private && (inputs.allow-private-runner || inputs.review-app-id || inputs.review-bot-id) &&
+      (github.event.repository.private &&
        contains(fromJSON('["ircfiber/site","ircfiber/infrastructure","ircfiber/linux","ircfiber/windows","ircfiber/ios","ircfiber/macos"]'), github.repository) &&
-       contains(fromJSON('["opened","reopened","synchronize","ready_for_review"]'), github.event.action))
+       ((github.event_name == 'pull_request_target' && !github.event.pull_request.draft && !inputs.transition-blob &&
+         (inputs.allow-private-runner || inputs.review-app-id || inputs.review-bot-id) &&
+         contains(fromJSON('["opened","reopened","synchronize","ready_for_review"]'), github.event.action)) ||
+        (github.event_name == 'push' && github.event.created && github.actor_id == '157747' &&
+         github.triggering_actor == github.actor && startsWith(github.ref, 'refs/heads/ci/review-transition/') &&
+         inputs.transition-blob && inputs.review-app-id && inputs.review-bot-id && !inputs.allow-private-runner)))
     runs-on: ${{ github.event.repository.private && !inputs.review-app-id && !inputs.review-bot-id && 'fiber-review' || 'ubuntu-24.04' }}
     timeout-minutes: ${{ (inputs.review-app-id || inputs.review-bot-id) && 22 || 16 }}
     steps:
@@ -41,6 +50,7 @@ jobs:
         shell: python3 -I {0}
         env:
           GH_TOKEN: ${{ github.token }}
+          TRANSITION_BLOB: ${{ inputs.transition-blob }}
         run: |
           import json
           import os
@@ -53,7 +63,39 @@ jobs:
               return json.loads(subprocess.check_output(
                   ['gh', 'api', f'repos/{os.environ["GITHUB_REPOSITORY"]}/{route}']))
 
+          def transition(event):
+              # The old base workflow is disabled during cutover. Only a separate
+              # owner ref based directly on main may read the replacement PR.
+              ref = re.fullmatch(r'refs/heads/ci/review-transition/([1-9][0-9]*)-([a-f0-9]{40})', event['ref'])
+              repo = event['repository']
+              blob = os.environ['TRANSITION_BLOB']
+              if (not ref or not re.fullmatch('[a-f0-9]{40}', blob) or not repo['private'] or
+                      repo['owner']['id'] != 372572411 or repo['default_branch'] != 'main' or
+                      event['sender']['type'] != 'User' or event['sender']['id'] != 157747 or
+                      not event['created'] or event['before'] != '0' * 40 or event['after'] != os.environ['GITHUB_SHA']):
+                  raise SystemExit('Invalid first-switch trigger.')
+              number, head = int(ref[1]), ref[2]
+              commit = api(f'commits/{event["after"]}')
+              pr = api(f'pulls/{number}')
+              base = pr['base']['sha']
+              if (commit['sha'] != event['after'] or commit['sha'] == head or
+                      [p['sha'] for p in commit['parents']] != [base] or
+                      [(f['filename'], f['status']) for f in commit['files']] !=
+                      [('.github/workflows/review-transition.yml', 'added')] or
+                      pr['number'] != number or pr['user']['id'] != 157747 or pr['state'] != 'open' or pr['draft'] or
+                      pr['base']['ref'] != 'main' or pr['base']['repo']['id'] != repo['id'] or
+                      (pr['head']['repo'] or {}).get('id') != repo['id'] or pr['head']['sha'] != head or
+                      pr['changed_files'] != 1):
+                  raise SystemExit('Transition must be separate from the current workflow-only PR.')
+              files = api(f'pulls/{number}/files')
+              if (len(files) != 1 or files[0]['filename'] != '.github/workflows/feedback.yml' or
+                      files[0]['status'] not in {'added', 'modified'} or files[0]['sha'] != blob):
+                  raise SystemExit('Unexpected feedback caller.')
+              return number, head, base
+
           def resolve(event):
+              if os.environ.get('GITHUB_EVENT_NAME') == 'push':
+                  return transition(event)
               if 'workflow_run' in event:
                   # Never consume files, caches, outputs or artifacts from the PR workflow.
                   run = event['workflow_run']
@@ -85,6 +127,8 @@ jobs:
               if target:
                   with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
                       print(f'number={target[0]}\nhead={target[1]}', file=out)
+                      if len(target) == 3:
+                          print(f'transition_base={target[2]}', file=out)
               else:
                   print('Not an active, matching pull request.')
 
@@ -97,6 +141,7 @@ jobs:
           PR_NUMBER: ${{ steps.resolve.outputs.number }}
           PR_HEAD: ${{ steps.resolve.outputs.head }}
           ALLOW_PRIVATE: ${{ inputs.allow-private-runner }}
+          TRANSITION_BASE: ${{ steps.resolve.outputs.transition_base }}
           REVIEW_APP_ID: ${{ inputs.review-app-id }}
           REVIEW_BOT_ID: ${{ inputs.review-bot-id }}
         run: |
@@ -400,15 +445,19 @@ jobs:
           def app_result(event, current, app_id, bot_id):
               repo = event['repository']
               if (not repo['private'] or repo['owner']['id'] != 372572411 or
-                      os.environ['GITHUB_EVENT_NAME'] != 'pull_request_target' or
+                      os.environ['GITHUB_EVENT_NAME'] not in {'pull_request_target', 'push'} or
                       os.environ['ALLOW_PRIVATE'].lower() != 'false' or
                       not all(re.fullmatch('[1-9][0-9]*', value) for value in (app_id, bot_id))):
                   raise SystemExit('Pin both reviewer identities and disable local inference.')
-              number = event['number']
-              head, base = current['head']['sha'], current['base']['sha']
-              pr = event['pull_request']
+              if os.environ['GITHUB_EVENT_NAME'] == 'push':
+                  number = int(os.environ['PR_NUMBER'])
+                  head, base = os.environ['PR_HEAD'], os.environ['TRANSITION_BASE']
+              else:
+                  number = event['number']
+                  pr = event['pull_request']
+                  head, base = pr['head']['sha'], pr['base']['sha']
               if (current['state'] != 'open' or current['draft'] or current['number'] != number or
-                      head != pr['head']['sha'] or base != pr['base']['sha'] or
+                      head != current['head']['sha'] or base != current['base']['sha'] or
                       current['base']['repo']['id'] != repo['id']):
                   raise SystemExit('Superseded App comparison.')
               if ((current['head']['repo'] or {}).get('id') != repo['id'] or
