@@ -467,6 +467,7 @@ jobs:
               external = f'ifreview:{repo["id"]}:{number}:{head}'
               route = (f'commits/{head}/check-runs?filter=all&per_page=100'
                        f'&check_name=AI%20review&app_id={app_id}')
+              check_id = None
               start = time.monotonic()
               while time.monotonic() - start < 1200:
                   page = api(route)
@@ -476,19 +477,22 @@ jobs:
                   if checks:
                       check, = checks
                       if (check['app']['id'] != int(app_id) or check['name'] != 'AI review' or
-                              check['head_sha'] != head):
+                              check['head_sha'] != head or type(check.get('id')) is not int or check['id'] <= 0 or
+                              (check_id is not None and check['id'] != check_id)):
                           raise SystemExit('Mismatched reviewer Check.')
+                      check_id = check['id']
                       if check['status'] == 'completed':
                           conclusion = check['conclusion']
-                          # Returning a cancelled PR to ready reuses the same Check.
-                          if conclusion == 'cancelled' and time.monotonic() - start < 60:
-                              time.sleep(20)
-                              continue
                           result = re.fullmatch(r'Comparison base: `([a-f0-9]{40})`\n\nOutcome: `([a-z]+)`',
                                                 check['output']['text'] or '')
                           if not result or result[1] != base:
                               raise SystemExit('Missing or stale reviewer comparison.')
                           outcome = result[2]
+                          # GitHub keeps the cancelled result visible until the same Check
+                          # receives its replacement terminal result on return to ready.
+                          if conclusion == 'cancelled' and outcome == 'cancelled':
+                              time.sleep(20)
+                              continue
                           if conclusion == 'success' and outcome in {'posted', 'none'}:
                               return 'posted' if outcome == 'posted' else 'checked'
                           if conclusion == 'neutral' and outcome in {'empty', 'quality', 'budget', 'duplicate'}:
@@ -563,21 +567,31 @@ jobs:
               report(f'Posted advisory review for {head}.')
               return review.get('id')
 
-          if __name__ == '__main__':
+          def run_review(trigger):
               head = os.environ['PR_HEAD']
-              trigger = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
               event = {'number': int(os.environ['PR_NUMBER']), 'pull_request': {'head': {'sha': head}},
                        'repository': trigger['repository']}
               initial = api(f"pulls/{event['number']}")
               if initial['state'] != 'open' or initial['draft'] or initial['head']['sha'] != head:
                   raise SystemExit('Superseded comparison')
+              app, bot = os.environ['REVIEW_APP_ID'], os.environ['REVIEW_BOT_ID']
+              base = initial['base']['sha']
+              if app or bot:
+                  expected = (os.environ['TRANSITION_BASE'] if os.environ['GITHUB_EVENT_NAME'] == 'push'
+                              else trigger['pull_request']['base']['sha'])
+                  if base != expected:
+                      raise SystemExit('Superseded App comparison.')
+              # Preserve the comparison for the always-running gate even if the reader fails.
+              with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+                  print(f'base={base}', file=out)
               api(f'statuses/{head}', {'context': 'Review evidence', 'state': 'pending',
                                        'description': 'Checking the current PR and previous findings'})
-              app, bot = os.environ['REVIEW_APP_ID'], os.environ['REVIEW_BOT_ID']
               result = app_result(trigger, initial, app, bot) if app or bot else main(event)
               with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
                   print(f'review={result or "checked"}', file=out)
-                  print(f'base={initial["base"]["sha"]}', file=out)
+
+          if __name__ == '__main__':
+              run_review(json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text()))
 
       - name: Require evidence for every finding on this head
         if: always() && !cancelled() && steps.resolve.outputs.number != ''
@@ -695,19 +709,29 @@ jobs:
                       del required[key]
               return list(required)
 
-          def gate(event):
-              number = event['number']
-              head = event['pull_request']['head']['sha']
-              pending = outstanding(number, head, os.environ['REVIEW'])
+          def publish(number, head, state, description):
               current = api(f'pulls/{number}')
               if (current['state'] != 'open' or current['draft'] or current['head']['sha'] != head or
                       current['base']['sha'] != os.environ['REVIEW_BASE']):
                   raise SystemExit('The comparison changed. Review the current PR instead.')
               run = f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{os.environ["GITHUB_RUN_ID"]}'
+              api(f'statuses/{head}', {'context': 'Review evidence', 'target_url': run,
+                                      'state': state, 'description': description})
+
+          def gate(event):
+              number = event['number']
+              head = event['pull_request']['head']['sha']
+              try:
+                  if not os.environ['REVIEW']:
+                      raise SystemExit('Review unavailable. Rerun Pull request feedback.')
+                  pending = outstanding(number, head, os.environ['REVIEW'])
+              except (SystemExit, KeyError, TypeError, ValueError, subprocess.CalledProcessError):
+                  if os.environ.get('REVIEW_BOT_ID') and os.environ['REVIEW_BASE']:
+                      publish(number, head, 'failure', 'App review unavailable or invalid. Rerun Pull request feedback.')
+                  raise
               description = (f'{len(pending)} findings need a maintainer decision' if pending
                              else 'No outstanding review findings')
-              api(f'statuses/{head}', {'context': 'Review evidence', 'target_url': run,
-                                      'state': 'failure' if pending else 'success', 'description': description})
+              publish(number, head, 'failure' if pending else 'success', description)
               if pending:
                   with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
                       print('Missing review evidence for: ' + ', '.join(pending), file=out)

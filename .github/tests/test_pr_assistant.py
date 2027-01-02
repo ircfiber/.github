@@ -422,7 +422,7 @@ class AppReaderTests(unittest.TestCase):
                       'pull_request': {'head': {'sha': HEAD}, 'base': {'sha': BASE}}}
         self.current = {'state': 'open', 'draft': False, 'number': 17, 'user': {'login': 'author'},
                         'base': {'sha': BASE, 'repo': {'id': 11}}, 'head': {'sha': HEAD, 'repo': {'id': 11}}}
-        self.check = {'head_sha': HEAD, 'app': {'id': 47}, 'external_id': f'ifreview:11:17:{HEAD}',
+        self.check = {'id': 101, 'head_sha': HEAD, 'app': {'id': 47}, 'external_id': f'ifreview:11:17:{HEAD}',
                       'name': 'AI review', 'status': 'completed', 'conclusion': 'success',
                       'output': {'text': f'Comparison base: `{BASE}`\n\nOutcome: `none`'}}
         self.now = 0
@@ -442,14 +442,80 @@ class AppReaderTests(unittest.TestCase):
     def read(self, app='47', bot='99'):
         return self.ns['app_result'](self.event, self.current, app, bot)
 
-    def test_missing_queued_cancelled_and_reready_check_then_verified_result(self):
-        for row in (dict(self.check, external_id=f'ifreview:11:18:{HEAD}'),
-                    dict(self.check, conclusion='cancelled'), dict(self.check, status='in_progress')):
+    def terminal(self, conclusion, outcome, base=BASE):
+        return dict(self.check, conclusion=conclusion,
+                    output={'text': f'Comparison base: `{base}`\n\nOutcome: `{outcome}`'})
+
+    def test_missing_and_in_progress_check_then_verified_result(self):
+        for row in (dict(self.check, external_id=f'ifreview:11:18:{HEAD}'), dict(self.check, status='in_progress')):
             self.pages.append({'check_runs': [row], 'total_count': 1})
         self.assertEqual(self.read(), 'checked')
         self.assertFalse(self.pages)
         self.check['output']['text'] = f'Comparison base: `{BASE}`\n\nOutcome: `posted`'
         self.assertEqual(self.read(), 'posted')
+
+    def test_cancelled_check_waits_for_terminal_replacement_on_same_id(self):
+        cancelled = self.terminal('cancelled', 'cancelled')
+        self.pages = [{'check_runs': [cancelled], 'total_count': 1}] * 59
+        self.assertEqual(self.read(), 'checked')
+        self.assertEqual(self.now, 1180)
+        for replacement in (dict(self.check, id=102), dict(self.check, app={'id': 99}),
+                            self.terminal('success', 'none', HEAD)):
+            self.pages = [{'check_runs': [row], 'total_count': 1} for row in (cancelled, replacement)]
+            with self.subTest(replacement=replacement), self.assertRaises(SystemExit):
+                self.read()
+        self.check = self.terminal('cancelled', 'cancelled', HEAD)
+        with self.assertRaisesRegex(SystemExit, 'stale'):
+            self.read()
+
+    def test_reader_failure_finishes_only_the_original_live_comparison(self):
+        gate = {'__name__': 'evidence'}
+        exec(compile(STEPS[2]['run'], str(WORKFLOW), 'exec'), gate)
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'outputs'
+        os.environ.update(GITHUB_OUTPUT=str(path), GITHUB_REPOSITORY='ircfiber/linux', GITHUB_RUN_ID='55',
+                          PR_NUMBER='17', PR_HEAD=HEAD, REVIEW_APP_ID='47', REVIEW_BOT_ID='99')
+        statuses = []
+
+        def api(route, payload=None):
+            if route == f'statuses/{HEAD}':
+                self.assertEqual(payload['context'], 'Review evidence')
+                statuses.append(payload['state'])
+            elif route == 'pulls/17':
+                return self.current
+            else:
+                return self.api(route)
+
+        self.ns['api'] = gate['api'] = api
+        for row in (self.terminal('neutral', 'service'), dict(self.check, output={'text': 'invalid'}),
+                    self.terminal('cancelled', 'cancelled'), None):
+            with self.subTest(row=row):
+                self.now = 0
+                statuses.clear()
+                path.write_text('')
+                self.pages = [{'check_runs': [row] if row else [], 'total_count': int(bool(row))}] * 60
+                with self.assertRaises(SystemExit):
+                    self.ns['run_review'](self.event)
+                if not row or row['conclusion'] == 'cancelled':
+                    self.assertEqual(self.now, 1200)
+                outputs = dict(line.split('=', 1) for line in path.read_text().splitlines())
+                os.environ.update(REVIEW=outputs.get('review', ''), REVIEW_BASE=outputs.get('base', ''))
+                for change in ({'state': 'closed'}, {'draft': True}, {'head': {'sha': BASE}}, {'base': {'sha': HEAD}}):
+                    with patch.dict(self.current, change), self.assertRaises(SystemExit):
+                        gate['gate'](self.event)
+                    self.assertEqual(statuses, ['pending'])
+                with self.assertRaises(SystemExit):
+                    gate['gate'](self.event)
+                self.assertEqual(statuses, ['pending', 'failure'])
+
+    def test_stale_base_never_posts_pending_for_app_or_transition(self):
+        os.environ.update(PR_NUMBER='17', PR_HEAD=HEAD, REVIEW_APP_ID='47', REVIEW_BOT_ID='99')
+        self.current['base']['sha'] = HEAD
+        self.ns['api'] = lambda route: self.current if route == 'pulls/17' else self.fail(route)
+        with self.assertRaisesRegex(SystemExit, 'Superseded'):
+            self.ns['run_review'](self.event)
+        with patch.dict(os.environ, GITHUB_EVENT_NAME='push', TRANSITION_BASE=BASE), self.assertRaisesRegex(
+                SystemExit, 'Superseded'):
+            self.ns['run_review']({'repository': self.event['repository']})
 
     def test_transition_still_needs_a_verified_check_for_the_resolved_head_and_base(self):
         os.environ.update(GITHUB_EVENT_NAME='push', PR_NUMBER='17', PR_HEAD=HEAD, TRANSITION_BASE=BASE)
@@ -620,12 +686,9 @@ class EvidenceTests(unittest.TestCase):
         for bad in (dict(app, user=dict(bot, id=100)), dict(app, user=dict(bot, type='User')),
                     dict(app, commit_id=BASE), dict(app, state='APPROVED'), dict(app, body='Other comment')):
             self.reviews = [bad]
-            with self.assertRaises(SystemExit):
-                self.ns['gate'](self.event)
+            self.blocked()
         self.reviews = [app, dict(app, id=22)]
-        with self.assertRaises(SystemExit):
-            self.ns['gate'](self.event)
-        self.assertFalse(self.statuses)
+        self.blocked()
         self.reviews = [app, dict(self.finding, body=self.finding['body'].replace('empty', 'large'))]
         self.blocked()
         details = 'Source: latest.py\nResult: Both paths passed the regression suite.'
@@ -642,8 +705,7 @@ class EvidenceTests(unittest.TestCase):
     def test_app_duplicate_requires_the_original_finding_and_its_disposition(self):
         os.environ.update(REVIEW_BOT_ID='99', REVIEW='duplicate')
         self.reviews.clear()
-        with self.assertRaises(SystemExit):
-            self.ns['gate'](self.event)
+        self.blocked()
         self.reviews.append(self.finding)
         self.blocked()
         self.decide('19 covered', 'Source: latest.py\nResult: Both paths passed the regression suite.')
